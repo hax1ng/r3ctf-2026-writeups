@@ -1,6 +1,6 @@
 # R3CTF 2026 — Writeups
 
-Writeups for challenges solved during **R3CTF 2026** (organized by [r3kapig](https://ctf2026.r3kapig.com/), 3–5 July 2026).
+Writeups for the 17 challenges we solved during **R3CTF 2026** (organized by [r3kapig](https://ctf2026.r3kapig.com/), 3–5 July 2026).
 
 Each challenge below has a single writeup covering the recon, the vulnerability/trick, and the full exploit path to the flag. Writeups are grouped by category.
 
@@ -29,13 +29,15 @@ Flag format: `r3ctf{...}` / `R3CTF{...}`
 | Whisper | Hard | [pwn/Whisper.md](pwn/Whisper.md) | `r3ctf{WhISPer-W@_0T0-Mo_n@kU_TOd0Ku_mONo_D@_Yo-t4Pl3S51y_zero_interaction_de_shinnyuu_dekita_ne_congrats0}` |
 | TrustedHash | Hard | [pwn/TrustedHash.md](pwn/TrustedHash.md) | `r3ctf{TH3_V3rif1Er-owNs-thE_TruST-BUt_YOu_Own_The-r4m79}` |
 | r3chat | Hard | [pwn/r3chat.md](pwn/r3chat.md) | `r3ctf{TRusteD_p4rtN3Rs_6R3@k-HEaRt5_@nD-S4nd6OxeS_WItH0ut_a_single_click0}` |
+| pewpew | Hard | [pwn/pewpew.md](pwn/pewpew.md) | `r3ctf{e5537f8a-78e4-9f29-714c-fba0fa9774e6}` |
+| BabyCOM † | Medium | [pwn/BabyCOM.md](pwn/BabyCOM.md) | `r3ctf{intended-flag-extraction-without-code-exec}` *(local)* |
 
 ### 🌐 Web
 
 | Challenge | Difficulty | Writeup | Flag |
 |-----------|-----------|---------|------|
 | NetShare | Hard | [web/NetShare.md](web/NetShare.md) | `r3ctf{sk-458f65b6-ecd8-b8d2-7f79-2ddda3ba3c00}` |
-| mafuyuuuuu † | Hard | [web/mafuyuuuuu.md](web/mafuyuuuuu.md) | *local solve — see note* |
+| mafuyuuuuu | Hard | [web/mafuyuuuuu.md](web/mafuyuuuuu.md) | `r3ctf{OTome_K4lbou_de_aSoBOU_yO-D0KId0KI-5H1Tal-JAN_ka_dare_datte_congrats_finding_the_correct_solution0}` |
 
 ### 🧩 Misc
 
@@ -60,12 +62,12 @@ key is randomized per instance so the local flag differs from the scored one):
 
 - **Blinky** — the full exploit works; the server derives a fresh key per run, so the
   flag shown is from a local instance.
-- **mafuyuuuuu** — the entire exploit chain is validated locally. The final step
-  (recovering a xoshiro256\*\* state from truncated outputs) was not completed against
-  the live service, so no real flag was captured. The writeup documents the full path
-  honestly, including the open problem.
+- **BabyCOM** — the intended SYSTEM-service exploit is validated locally against the real
+  binaries; the flag shown is the local placeholder the author ships (it literally spells
+  out the intended technique), not a scored remote flag.
 
 Every other writeup corresponds to a flag captured from the live competition instance.
+(mafuyuuuuu, once a local-only chain, is now a confirmed **remote** solve.)
 
 ## Layout
 

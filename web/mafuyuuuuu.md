@@ -1,251 +1,200 @@
-# mafuyuuuuu — "SEKAI Filing Live"
+# mafuyuuuuu — Full Writeup
 
-**Category:** Web (with a nasty crypto twist) | **Difficulty:** Hard | **Flag:** `r3ctf{...}` (see the honesty note at the end)
+**Event:** R3CTF 2026
+**Challenge:** `mafuyuuuuu` (aka *SEKAI Filing Live* / *PaperTrailDesk*)
+**Target:** `http://challenge.ctf2026.r3kapig.com:31503`
+**Category:** Web, with a crypto/PRNG lock on the door
 
-## TL;DR
+> *"Take a short break and listen to some music. But can you find the true feelings Mafuyu has hidden behind these cold melodies?"*
 
-It's a .NET web app with a fake "template sandbox." Buried in the template engine there's a `debug(ticket, command)` function that will happily run `/bin/bash -lc <command>` for you — instant remote code execution, and from there you just run the provided `/readflag` binary. The catch: `ticket` has to equal the **next value produced by the server's random number generator**. That RNG is .NET's `xoshiro256**`, and the server only ever leaks the **top 31 bits** of each 64‑bit draw. So the whole challenge collapses into one brutal question: *can you predict a modern PRNG when you only get to see half of each output?* Everything else — the reflection API, the file-write endpoint — is a decoy designed to waste your time.
+**Flag:**
+```
+r3ctf{OTome_K4lbou_de_aSoBOU_yO-D0KId0KI-5H1Tal-JAN_ka_dare_datte_congrats_finding_the_correct_solution0}
+```
+
+This is the whole story, start to finish, written to be readable even if you're not a crypto person — but with enough detail to reproduce. The short version: there's a hidden "run a shell command" button in the web app, but it only works if you can guess a secret random number the server just rolled. The server uses a strong, well-seeded random generator and only shows you part of each number, so this looks impossible. It isn't — because of one subtle detail in how .NET turns a random number into an `int`. Get that detail right and the rest is algebra.
 
 ---
 
-## What We're Given
+## 1. Recon: a cute Project Sekai app with a debug backdoor
 
-A zip with the full source-ish for a challenge called **"SEKAI Filing Live"** (the theme is the *Nightcord at 25:00* unit from Project SEKAI — hence "mafuyu"). Inside:
+The handout is a .NET 8 ASP.NET web app (`PaperTrailDesk.dll`) behind nginx, themed around *Project Sekai*'s Mafuyu / 25-ji Nightcord. Decompiling it, the interesting surface is a little templating language ("Story Lab") you can POST to and have rendered:
 
-- `docker-compose.yml` — three containers: `nginx` (front door on port 8089), a `frontend` (a Vue/Vite SPA, irrelevant), and a `backend`.
-- `Dockerfile.backend` — this is the interesting one.
-- `deploy/PaperTrailDesk.dll` — the compiled .NET 8 backend. **This is the whole game.**
-- `deploy/readflag.c` — a tiny setuid-root helper that reads `/flag` and prints it.
-- `deploy/flag` — a placeholder flag (`r3ctf{test_flag_replace_me}`).
-
-The Dockerfile tells us the rules of engagement:
-
-- The flag is `root:root` mode `0400` — you **cannot** read it directly.
-- `/readflag` is `chmod 4555` (setuid root) — running it prints the flag.
-- The backend runs as an unprivileged user `appuser`.
-
-So the goal is crystal clear: **get command execution as `appuser`, run `/readflag`, done.** No memory corruption, no privilege escalation gymnastics — just "run one command."
-
-## Initial Recon
-
-First move with any .NET binary: decompile it. `PaperTrailDesk.dll` is a managed assembly, so:
-
-```bash
-ilspycmd deploy/PaperTrailDesk.dll -p -o /tmp/decomp
+```http
+POST /api/sekai/story-lab/render
+{"template":"{{ upper user }}","user":"world"}   ->  "WORLD"
 ```
 
-That spits out clean-ish C#. The app is an ASP.NET **minimal API** (routes registered in `Program.cs`). Skimming the route files, the interesting endpoints are:
+There's a sandbox (`StorySandbox`) that blocks the dangerous reflection-y stuff — `type`, `member`, `call` are clamped to a tiny allow-list (`Math.Abs`, `Guid.NewGuid`, …), file/process/assembly words are banned, and so on. All the "obvious" template-injection escapes are decoys.
 
-- `POST /api/sekai/story-lab/render` — renders a **template** you supply. Template engine = user input = 🚨 SSTI (server-side template injection).
-- `POST /api/desk/posts` — creates a "post" and hands back two fields, `id` and `csp`.
-- `POST /api/sekai/live-package/import` — an "export" endpoint that writes a file.
-- A pile of read-only catalog endpoints (members, playlist, schedule) — boring.
-
-The star is a custom template engine, `MiniTemplate` (2000+ lines), plus a `StorySandbox` that's supposed to keep the templates safe. Custom sandbox + template engine written by the challenge author is basically a neon sign saying "the bug is in here."
-
-Quick sanity check that it's alive:
-
-```bash
-curl -s -X POST http://127.0.0.1:8089/api/sekai/story-lab/render \
-  -H 'Content-Type: application/json' \
-  -d '{"template":"<p>{{ 13 * 25 }}</p>","user":"me"}'
-# -> <p>325</p>
-```
-
-Yep, it evaluates expressions. Now, where's the RCE?
-
-## The Two Decoys (don't fall for these)
-
-Before the real bug, it's worth understanding the traps, because you *will* find them first and they *will* eat hours.
-
-### Decoy #1 — the "reflection compatibility layer"
-
-The template language has functions like `type()`, `member()`, `call()`, `static()`. The examples the app ships even show reflection-flavored calls:
+The real door is one compatibility function the sandbox deliberately lets through:
 
 ```
-{{ call(member(type(System.Guid),NewGuid),now) }}
-{{ member(type(System.Math),Abs),-25) }}
+{{ debug(<ticket>, <command>) }}
 ```
 
-Your brain immediately goes: *"reflection! I'll just do `call(member(type(System.Diagnostics.Process),Start), ...)` and pop a shell."* And indeed `type(System.Diagnostics.Process)` resolves! But look at `TemplateCompat.Call`:
+Decompiled, it does this:
 
 ```csharp
-if (DangerousMembers.Contains(memberName) || !SafeCallTargets.Contains(text))
-    return "CallDenied<...>";
-```
-
-`SafeCallTargets` is a hard allow-list of exactly **six** things: `System.Math::{Abs,Floor,Ceiling,Round,Sqrt}` and `System.Guid::NewGuid`. Everything else — `Process.Start`, `File.ReadAllText`, `Assembly.Load` — is refused at runtime, no matter how you smuggle it past the sandbox's regex checks. `member()` and `type()` only ever return inert little strings like `"Type<System.Diagnostics.Process>"`. It's a beautifully elaborate dead end.
-
-### Decoy #2 — the arbitrary file write
-
-The export endpoint (`ExportReport`) has a `Chart` parameter that, when set, lets you specify an arbitrary output path (`Lane`) with no path-traversal check. So you get an **arbitrary file write** — as `appuser`. Sounds great, until you realize:
-
-- You can't overwrite the flag (`root:root 0400`) or the DLL (`root`, and `/app` is `0555`).
-- The only writable dirs are `/app/templates` and `/app/exports`.
-- Nothing auto-executes what you write. There's no cron, and the .NET process never sources a shell profile.
-
-The only thing that runs a shell is the `debug` function (below), and that needs the ticket — so any "write a `.bashrc` payload" idea is circular. Another dead end.
-
-## The Real Bug: `debug()` → `/bin/bash`
-
-Deep in `MiniTemplate`, the compat function `debug(ticket, command)` does this:
-
-```csharp
-return new TemplateValue(
-  context.DebugBridge?.RunDebug(ResolveCallArgument(array[0], context), array[1].Trim())
-);
-```
-
-And `DebugLeaseService.RunDebug`:
-
-```csharp
-public string RunDebug(string ticket, string command) {
-    string right = NextWeakBase64();        // <-- draws one random value
-    if (!FixedEquals(ticket, right))
+public string RunDebug(string ticket, string command)
+{
+    string right;
+    lock (_gate) { right = NextWeakBase64(); }   // roll ONE fresh random value
+    if (!FixedEquals(ticket, right))              // must match, constant-time
         return "DebugDenied<" + Short(ticket) + ">";
-    return RunCommand(command);             // <-- /bin/bash -lc command !!
+    return RunCommand(command);                   // -> /bin/bash -lc <command>
 }
 ```
 
-`RunCommand` literally does `Process.Start("/bin/bash", ["-lc", command])` and returns the first 512 bytes of output. **That's our RCE.**
+So `debug(ticket, "/readflag")` runs the setuid `/readflag` helper (which prints the root-only `/flag`) **if and only if** your `ticket` equals a value the server randomly generated at that exact moment. The comparison is constant-time (no timing leak) and a wrong ticket just echoes itself back (no oracle). One shot per call, and each call burns a fresh random draw.
 
-Even better, the sandbox *intentionally* whitelists `debug()`: normally the validator blocks scary words (`bash`, `sh`, `exec`, `file`, …) and characters, but there's a special short-circuit — if an expression is a `debug(...)` call, it skips those filters entirely. The command just has to match a loose regex (`^[^\r\n{},]{1,180}$`), which allows spaces and slashes. So `/readflag` sails right through.
+**The entire challenge reduces to: predict the server's next random number.**
 
-We can prove the plumbing works locally:
-
-```bash
-curl -s -X POST http://127.0.0.1:8089/api/sekai/story-lab/render \
-  -d '{"template":"<x>{{ debug(AAAA,id whoami) }}</x>","user":"m"}'
-# -> <x>DebugDenied&lt;AAAA&gt;</x>
-```
-
-So close. The command is accepted; we just supplied the wrong `ticket`. If `ticket` had matched, `id whoami` would have run. Swap that command for `/readflag` and we win.
-
-## The Gate: Predicting .NET's Random
-
-So what is `right`, the value our ticket must equal?
+We get exactly one place that leaks the RNG — `POST /api/desk/posts` returns two consecutive random values as base64 decimals:
 
 ```csharp
-private readonly Random _random = new Random();   // created once at startup
+// IssuePostToken: two draws, both revealed as id / csp
+return new DebugLeaseToken(NextWeakBase64(), NextWeakBase64(), lane, ++_postCount);
 
-private string NextWeakBase64() {
-    string text = _random.Next(0, 2147483647).ToString();
-    return Convert.ToBase64String(Encoding.ASCII.GetBytes(text));
-}
+// NextWeakBase64: base64( ascii( decimal( _random.Next(0, int.MaxValue) ) ) )
 ```
 
-`right` is just `base64(decimal(_random.Next(0, 2147483647)))`. If we can predict the next `Next()` value, we compute the base64 and hand it over as the ticket. Game over.
+So: harvest outputs from `/api/desk/posts`, reconstruct the RNG, predict the next value, feed it to `debug`. Simple plan. All the difficulty is the "reconstruct the RNG" part.
 
-**Can we predict it?** Here's the whole ballgame. Two facts:
+---
 
-1. **We can watch the RNG.** `POST /api/desk/posts` returns `id` and `csp`, which are **two consecutive `NextWeakBase64()` outputs**. Decode them and you've got two consecutive `Next()` values. Spam this endpoint and you get a long run of consecutive outputs:
+## 2. The RNG: xoshiro256\*\* and the truncation wall
 
-   ```bash
-   # id="MjA3NzU3MDk0Nw==" -> base64-decodes to "2077570947"
-   # csp="Mjc1NjI5NTM3"     -> "275629537"
-   ```
+`new Random()` on .NET 6+ is **xoshiro256\*\***: 256 bits of state (`s0,s1,s2,s3`), and each call:
 
-2. **The RNG is not cryptographic.** In modern .NET (6+), `new Random()` with no seed uses **xoshiro256\*\***, a fast non-crypto PRNG with 256 bits of internal state. If you know the state, you know every future output forever. If you can recover the state from observed outputs, you can predict the ticket.
+**produces an output** from the state — `output = rotl(s1*5, 7) * 9` (mod 2^64, depends only on `s1`) — and then **scrambles the state** with a pile of XORs and shifts.
 
-I confirmed the exact algorithm by writing a tiny C# program that reflects into `Random` and dumps the internal `_s0.._s3` fields alongside its outputs — a Python reimplementation of xoshiro256** reproduces the outputs bit-for-bit. So the model is nailed down.
+Two facts drive everything:
 
-### Why this is *actually hard* (the truncation problem)
+- **The state update is linear over GF(2)** (pure XOR/shift). So every bit of every future state is just an XOR of some fixed subset of the original 256 state bits. Very friendly to linear algebra.
+- **The output step multiplies** (by 5, by 9). Multiplication makes *carries*, which mix low bits into high bits in a non-XOR way. That nonlinearity is the whole problem.
 
-Here's the twist that turns a routine "predict the PRNG" step into a genuine research problem.
+If the server gave us the *full* 64-bit outputs, this would be a five-minute solve: multiplication by 5 and 9 is invertible, so recover `s1`, collect four, solve a linear system, done. But `Next(0, int.MaxValue)` returns a ~31-bit `int` — we only ever see the top chunk of each 64-bit output, and the bits we're missing are exactly the ones the carries depend on. This is "truncated xoshiro recovery," and it has a reputation for eating solvers alive. An earlier analysis pass threw SAT, SMT, lattice, and custom search at it and every one hit a wall.
 
-xoshiro256** produces a **64-bit** number each step (call it `y`). Its guts are:
+---
 
-```
-y = rotate_left(s1 * 5, 7) * 9      # "**" scrambler
-# then the 256-bit state (s0,s1,s2,s3) updates with XORs and shifts
-```
+## 3. The one detail that changes everything
 
-Two important properties:
+The trap: you *assume* `Next(0, int.MaxValue)` chops the 64-bit output to its top 31 bits (`output >> 33`). Every failed solver was built on that assumption. **It's wrong.**
 
-- The **state update is linear over GF(2)** (just XORs and bit shifts). Linear things are easy to invert.
-- The **output scrambler is not** — those `* 5` and `* 9` multiplications create carries, which are non-linear.
+I only caught it because I built a tiny C# **ground-truth harness**: use reflection to reach into a live `Random` and read its *actual* private `s0..s3`, and dump both the true state and the values `Next` produced. Now every theory is a one-line experiment against reality instead of a guess.
 
-Normally in CTFs, a .NET challenge leaks *full* 64-bit outputs (via `NextInt64()` or `NextBytes(8)`). With full outputs, cracking xoshiro256** is trivial: invert the scrambler to get the raw `s1` values, then solve a tidy linear system — **four outputs and you're done.**
-
-But this challenge uses `Next(0, 2147483647)`, and under the hood that computes `y >> 33` — it throws away the **low 33 bits** and only gives you the **top 31 bits** of each draw. That's the killer. To un-scramble the output you need all 64 bits, but we only ever see the top half, and the multiplication smears information across all bit positions, so the visible high bits don't cleanly reveal anything linear.
-
-In plain terms: **we can see the shadow of each number, but the scrambler mixes things so thoroughly that the shadow doesn't tell us the number** — and we need the numbers to rewind the machine.
-
-### What I tried to crack it (and why it didn't budge)
-
-I modeled the whole thing as a constraint problem — "find the 256 state bits such that the top 31 bits of each scrambled output match what we observed" — and threw every general-purpose weapon at it:
-
-- **z3** (SMT solver)
-- **CryptoMiniSat** (SAT solver with native XOR support — ideal for the linear part)
-- **kissat** (top-tier SAT solver)
-- **Google OR-tools CP-SAT** (models the constant-multiply as *linear integer* arithmetic, which should dodge the carry-chain blowup)
-
-I also derived a neat simplification. Because `5760 = 2^7 × 45` and `9·a` is tiny, the observation reduces **exactly** to:
+The first experiment showed my "obvious" formula was off by 1, again and again. After fitting a few hundred samples, the real rule fell out with **zero mismatches**:
 
 ```
-observed_hi = (45 * s1  mod 2^57) >> 26
+NextUInt32 = (uint)(output >> 32)                  // take the HIGH 32 bits
+real       = (NextUInt32 * 2147483647) >> 32       // 32-bit Lemire multiply-reduce
 ```
 
-That's a single small multiply and drops the unknown from 33 bits down to **26 bits**. Verified 40/40 against ground truth.
+.NET grabs the top 32 bits and does a **Lemire multiply-and-shift** range reduction — *not* a clean truncation. Versus `output >> 33`, this differs about **79% of the time**. So a solver built on `>>33` is fed mostly-false equations, no consistent solution exists, and it fails forever. The crypto was never the wall — the wrong reduction formula was.
 
-Then I measured how the solvers scale with the number of unknown bits (using a known state so I could check the answer):
+Two consequences of the correct formula, both verified 300/300 against the harness:
 
-| unknown low bits | solve time (CryptoMiniSat) |
-|---|---|
-| 14 | ~130 s |
-| 16 | ~120 s |
-| 17–18 | **> 15 min, no result** |
-| 20 | **> 12 min, no result** |
-| 26 (the real problem) | projected: hours–days |
+- Knowing `real` pins the top of `output` to a width-2 interval → we cleanly know the **top ~31 bits of each output**.
+- Those known bits reduce to a beautifully clean statement:
 
-There's a **hard wall around 16–17 unknown bits**, and it's steep. Piling on more observed outputs (I went up to 120) does *not* help — over-constraining speeds up *verifying* a guess, not *finding* it. Lattice attacks (the usual tool for truncated PRNGs) don't apply here because they need the recurrence to be linear over the integers, but xoshiro's recurrence is linear over GF(2) and the output is multiplicative over Z/2⁶⁴ — those two worlds don't mix. Linearization (treating each carry as a fresh variable) explodes: ~384 unknowns per output vs 31 equations. And brute-forcing "reduce the truncation by fixing some state bits" is dead because the bits you'd need to fix span 100–256 of the 256 state bits (the shift/rotate mixing spreads everything).
-
-So: **general solvers cap out well below what this challenge needs.** Cracking truncated xoshiro256\*\* is the intended crux, and it's a genuinely spicy piece of cryptanalysis, not a plug-and-play step.
-
-## Building the Exploit (everything except the crack)
-
-The good news: *given* the recovered state, the rest is easy and I built + tested it end to end.
-
-The plan (`exploit_prod.py`):
-
-1. **Collect** a tight burst of consecutive outputs from `/api/desk/posts` (I grabbed 120 in 0.13 s — fast enough that the server's background health-check, which also nibbles the RNG, doesn't interrupt).
-2. **Recover** the 256-bit state (the hard step above).
-3. **Predict** the entire future output stream deterministically.
-4. **Re-sync** live: make one `posts` call, find where its two values land in the predicted stream (that tells us the exact current position), accounting for the occasional 3-draw "health probe" that advances the RNG.
-5. **Fire** `{{ debug(<base64 of predicted next value>, /readflag) }}` and read the flag out of the response.
-
-I validated steps 1 and 3–5 against a simulator (a fake server driving a known xoshiro stream, with random health-probe noise mixed in). Result: the re-sync + ticket logic lands the correct ticket in **0–1 tries** even with heavy noise. So the exploit is loaded and ready — it just needs the state that step 2 is supposed to hand it.
-
-```python
-# core of the prediction/verification (Python xoshiro256** model)
-def next(state):
-    a,b,c,d = state
-    out = (rotl((b*5) & M, 7) * 9 & M) >> 33   # top 31 bits = what Next() returns
-    t = (b<<17)&M; c^=a; d^=b; b^=c; a^=d; c^=t; d = rotl(d,45)
-    return out, [a,b,c,d]
+```
+top 31 bits of output  ==  bits 26..56 of (45 * s1)
 ```
 
-## Running It
+`45 = 5×9`, and `45*s1 = s1 + (s1<<2) + (s1<<3) + (s1<<5)` — sparse and tidy. Now: **for each leaked value we know a 31-bit window of `45·s1_t`, where `s1_t` is a known XOR-combination of the 256 unknown starting bits.**
 
-Against the running container, the chain behaves exactly as predicted:
+---
 
-- Wrong ticket → `DebugDenied<...>` (the RCE is reachable, just gated).
-- Two consecutive `Next()` values leak per `posts` call (confirmed by decoding `id`/`csp`).
-- The Python model reproduces the real .NET output stream bit-for-bit.
+## 4. Cracking the state: guess-and-linearize + meet-in-the-middle
 
-The only thing standing between this writeup and a printed flag is the truncated-state recovery. With the state in hand, `exploit_prod.py` verifies it against the collected burst, re-syncs, and sends the winning `debug(..., /readflag)`.
+Bit `k` of `45·s1` is `s1[k] ⊕ s1[k-2] ⊕ s1[k-3] ⊕ s1[k-5] ⊕ carry_k`. Everything is a clean XOR except the `carry`. If we knew the carries, every known bit becomes a linear equation in the 256 unknowns, and ~9 leaked values over-determine everything → solve, done.
 
-## Honesty Note on the Flag
+To get the carries, **guess a little and derive the rest**: for each observation, guess the 5 low bits `s1[21..25]` plus the 2-bit carry into bit 26, then walk upward — each known output bit yields the next `s1` bit, which yields the next carry exactly. That's **7 guessed bits → ~36 linear equations per observation.**
 
-I did **not** capture the real flag locally, and I want to be straight about why: the final step — recovering xoshiro256\*\*'s 256-bit state from only the top 31 bits of each output — defeated every off-the-shelf solver I tried and has no public tool. It's a legitimate, hard cryptanalysis problem, and forcing it with brute compute projects to many hours or days. The local placeholder flag is `r3ctf{test_flag_replace_me}`; the real flag drops out the instant a correct state is fed to the (already-built, already-validated) exploit.
+Naively that's 7 bits × 8 observations = 2^56 guesses, and a plain search drowns (the guesses don't contradict anything until you've stacked enough equations, so the tree is astronomically wide before it prunes — I confirmed this; it never finishes).
 
-## Key Takeaways
+The escape is **meet-in-the-middle**. Stack 8 observations' equations. The coefficient matrix is *fixed* (only the right-hand sides depend on guesses). One Gaussian elimination gives (a) a matrix that rebuilds the full state from the right-hand sides, and (b) ~30 "consistency check" relations the right-hand sides must satisfy. Those 30 bits are the handshake:
 
-- **Custom "sandboxes" are catnip.** When an author hand-rolls a template engine plus a sandbox, the intended bug is almost always a whitelisted "just for debugging" escape hatch — here, the `debug()` function that runs bash.
-- **Read the whole allow-list.** The reflection API *looks* like RCE but is clamped to six harmless methods. Don't burn hours on `Process.Start` when it's rejected at runtime.
-- **`new Random()` in .NET Core is xoshiro256\*\*, not the old subtractive generator.** From *full* outputs it's trivially predictable (4 outputs → done). The moment a challenge only leaks *truncated* outputs (`Next(0, N)` returns the high bits), difficulty skyrockets — you've lost the low bits the scrambler needs to be inverted.
-- **General solvers have a truncation wall.** SAT/SMT/CP-SAT crack truncated non-linear PRNGs only up to ~16 unknown bits per sample; past that it's exponential. Over-constraining with more samples doesn't move the wall.
-- **Setuid `/readflag` = "you only need one command."** Once you have any code exec as the app user, you're done — no need to read the flag file directly.
+- **Left half:** enumerate `128^4 = 2^28` guess combos, file each by its 30 check bits in a sorted table.
+- **Right half:** enumerate `2^28` combos, look up the value that cancels its check bits in the table.
+- Each colliding pair → rebuild the 256-bit state → **verify** by regenerating a dozen outputs. Wrong candidates die on the first mismatch; the true state reproduces everything.
 
-### Tooling used
-`ilspycmd` (decompile), `curl` (probing), a C# reflection stub (confirm the RNG internals), Python + `pycryptosat`/`z3`/`ortools`/`kissat` (the state-recovery attempts), and a from-scratch xoshiro256** model + HTTP exploit driver.
+Small real-world wrinkles, all handled: the 8-observation system had rank 254–253 (a 2–3-dim "don't care" space → just enumerate the handful and verify), and there are ~2^26 spurious collisions to check — cheap, and the whole scan is embarrassingly parallel, so it's fanned out across all 48 CPU cores.
+
+**Proof it works** (fed 22 outputs from a `Random` whose true state we secretly reflected out):
+
+```
+[mitm] N=284 rank=254 R(checks)=30, nullDim=2
+[mitm] enumerating H1 (2^28)... sorting... streaming H2 in parallel (cores=48)...
+[mitm] FOUND
+RESULT_STATE0 8104534023035742417 13697123528475029788 1732295281706054841 5306601245101494750
+[mitm] MATCH GT: True        <-- exactly the state we hid
+```
+
+Sub-minute recovery, exact match. From `s0..s3` we can now roll the generator forward and predict every future value.
+
+---
+
+## 5. Going remote: harvest, recover, predict, fire
+
+Predicting locally is one thing; the live server is a shared, noisy, moving target. There's a single `Random` behind a lock, and *everyone* draws from it in one serialized line:
+
+- our `posts` → **+2**, our `debug` render → **+1** per call,
+- **`/healthz` → +3**, and the backend hits its own `/healthz` **every 5 seconds** (an internal health probe) — so 3 draws silently vanish on a heartbeat,
+- other players' requests → more unpredictable draws.
+
+**Harvesting a clean burst.** Recovery needs *truly consecutive* outputs. Each `posts` gives a consecutive pair, but the 5-second heartbeat can punch a hole between two calls. So: fire posts **sequentially** (concurrency would scramble the order), grab 11 of them (22 outputs) fast (~2.5s), and let the MITM tool itself be the gap detector — it only recovers a state if its observations are genuinely consecutive, and then it re-verifies against the collected values. A gapped burst simply fails → collect a fresh one. That's not hypothetical; it's the live run:
+
+```
+attempt 1: 22 outputs in 2.76s -> mitm 85s -> NOT FOUND   (heartbeat gap in the burst)
+attempt 2: 22 outputs in 2.47s -> mitm 40s -> FOUND
+           state reproduces first 22/22 collected outputs   (unambiguously correct)
+```
+
+**The timing race.** We re-anchor before each shot: one `posts` returns `d[j], d[j+1]`; find that pair in our predicted stream → the server's next draw is `d[j+2]`. But between our anchor and our render, an unknown number of draws `g` may sneak in (a heartbeat = +3, a rival = +2, …), so the `debug` call actually rolls `d[j+2+g]`. We can't binary-search `g` (wrong tickets leak nothing), and the tempting fix — chaining consecutive tickets — covers only `g=0` (the calls draw consecutively too, so they only line up when there's no drift).
+
+**The trick that works — a drift-covering spray.** Put `K+1` `debug` calls in one render, but **space the tickets by two**: ticket for call #k = `base64(d[pos + 2k])`. During the render, call #k draws `d[pos + g + k]`, so it matches when `pos + 2k == pos + g + k` ⟺ `k == g`. **Whatever the drift is, call #g lines up and fires.** One render deterministically covers every `g` in `[0, K]`. (The sandbox caps a template at 48 expressions, so `K ≤ ~47`; I use `K=30`, covering up to ~10 heartbeats of drift.)
+
+Template sent (31 chained calls):
+```
+{{ debug(<b64 d[pos+0]>, /readflag) }}{{ debug(<b64 d[pos+2]>, /readflag) }} ... {{ debug(<b64 d[pos+60]>, /readflag) }}
+```
+
+---
+
+## 6. The kill
+
+First attack attempt landed it. The response (HTML, so `<` shows as `&lt;`):
+
+```
+r3ctf{OTome_K4lbou_de_aSoBOU_yO-D0KId0KI-5H1Tal-JAN_ka_dare_datte_congrats_finding_the_correct_solution0}
+/bin/bash: /root/.bash_profile: Permission denied
+DebugDenied<NTQzOTg4NTc5>DebugDenied<MTg2MTQ5OTM3OQ==>DebugDenied<...>...
+```
+
+- The **flag is first** → call #0 won, so drift `g=0` this time (a heartbeat-free window).
+- The `/root/.bash_profile: Permission denied` is harmless: `bash -lc` behaves like a login shell and can't read root's profile — stderr noise before `/readflag` runs.
+- The trailing `DebugDenied` entries are the rest of the spray (calls #1, #2, …). With `g=0`, call #k draws `d[pos+k]` but its ticket is `d[pos+2k]`, which only agrees at `k=0` — so every other call correctly denies. The prediction was exactly right; those denials are the model confirming itself.
+
+End to end: two burst attempts + one 40s recovery + one render ≈ a couple of minutes.
+
+---
+
+## 7. Takeaways
+
+- **Instrument the real library; don't reason from memory.** The whole "unsolvable wall" was a single wrong reduction formula. A 40-line reflection harness settled it in seconds and turned every assumption into a testable experiment.
+- **The killer fact:** `Random.Next(0,max)` on .NET is a 32-bit **Lemire** reduce of the high half — `((output>>32)*max)>>32` — *not* `output>>33`. Assume the truncation and every solver fails on contradictory equations.
+- **Truncated xoshiro is beatable** with guess-and-linearize + meet-in-the-middle; parallelize the scan so retries are cheap.
+- **The shared self-draining RNG is the remote boss.** Model the 5-second heartbeat, detect bad samples for free (state must reproduce the burst), and cover the unknowable timing drift deterministically (space spray tickets by 2 so call #k fires at drift k).
+
+And the flag signs off the joke itself — *"…congrats finding the correct solution."* The correct solution being: don't trust the truncation; it's Lemire all the way down.
+
+---
+
+### Artifacts
+
+- `harness/` — C# ground-truth generator (reflects real `Random` state; validates the xoshiro model and the Lemire formula).
+- `mitm/` — parallel meet-in-the-middle state recoverer (consecutive outputs → verified 256-bit state).
+- `exploit.py` — full remote chain (harvest → recover → predict → drift-covering spray → flag).
+- Companion writeups: `mafuyuuuuu_local_writeup.md` (the crypto crack in depth) and `mafuyuuuuu_remote_writeup.md` (the remote exploitation in depth).
