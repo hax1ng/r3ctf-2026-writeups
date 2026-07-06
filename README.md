@@ -1,6 +1,8 @@
 # R3CTF 2026 — Writeups
 
-Writeups for the 17 challenges we solved during **R3CTF 2026** (organized by [r3kapig](https://ctf2026.r3kapig.com/), 3–5 July 2026).
+> 🥉 **3rd place** at **R3CTF 2026** (organized by [r3kapig](https://ctf2026.r3kapig.com/), 3–5 July 2026).
+
+Writeups for the 17 challenges we solved during the competition.
 
 Each challenge below has a single writeup covering the recon, the vulnerability/trick, and the full exploit path to the flag. Writeups are grouped by category.
 
