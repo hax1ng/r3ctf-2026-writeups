@@ -1,0 +1,6 @@
+# solve scratch / local artifacts — writeups only in this repo
+*.pyc
+__pycache__/
+.venv/
+venv/
+.DS_Store
