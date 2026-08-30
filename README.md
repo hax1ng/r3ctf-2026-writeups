@@ -1,3 +1,28 @@
+<!-- ===== ANIMATED CYBERPUNK-HUD BANNER (standalone SVG, animates via <img>) ===== -->
+<p align="center">
+  <img src="./banner.svg" alt="R3CTF 2026 — 3rd place — 17 challenges" width="100%">
+</p>
+
+<!-- ===== SHIELDS.IO BADGE ROW ===== -->
+<p align="center">
+  <img alt="Event" src="https://img.shields.io/badge/EVENT-R3Ctf_2026-22e5ff?style=for-the-badge&labelColor=05060a">
+  <img alt="Placement" src="https://img.shields.io/badge/RESULT-3rd_place-ffbf3f?style=for-the-badge&labelColor=05060a">
+  <img alt="Challenges" src="https://img.shields.io/badge/CHALLENGES-17-ff2bd6?style=for-the-badge&labelColor=05060a">
+  <img alt="Categories" src="https://img.shields.io/badge/CATEGORIES-crypto_forensics_misc_pwn_web-8b5cff?style=for-the-badge&labelColor=05060a">
+</p>
+
+<!-- ===== BACK-LINK: part of hax1ng's CTF writeups collection ===== -->
+<p align="center">
+  <a href="https://github.com/hax1ng">
+    <img alt="Part of hax1ng's CTF writeups" src="https://img.shields.io/badge/%E2%97%89_part_of-hax1ng's_CTF_writeups-2bff88?style=for-the-badge&labelColor=05060a&logo=github&logoColor=dff7ff">
+  </a>
+</p>
+
+<p align="center">
+  <sub><code>● SYSTEM ONLINE</code> &nbsp;·&nbsp; <strong>R3CTF 2026</strong> &nbsp;·&nbsp; 3rd place &nbsp;·&nbsp; 17 challenges &nbsp;·&nbsp; crypto · forensics · misc · pwn · web</sub>
+</p>
+
+---
 # R3CTF 2026 — Writeups
 
 > 🥉 **3rd place** at **R3CTF 2026** (organized by [r3kapig](https://ctf2026.r3kapig.com/), 3–5 July 2026).

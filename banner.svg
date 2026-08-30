@@ -1,0 +1,237 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  ===========================================================================
+  hax1ng · CYBERPUNK-HUD CTF REPO BANNER  ·  parameterized template
+  ===========================================================================
+  Standalone animated SVG, meant to be embedded via <img src="banner.svg">
+  in a repo README. Because GitHub renders it through <img>, external web
+  fonts CANNOT load -> all text uses generic monospace only. CSS animation
+  INSIDE <style> below DOES run when loaded as <img> on GitHub.
+
+  .........................................................................
+  HOW TO USE (find & replace the {{SLOT}} tokens, then rename per-repo):
+  .........................................................................
+    {{EVENT}}       ->  Event / competition name  (e.g. "R3CTF 2026")
+    {{PLACEMENT}}   ->  Result / rank             (e.g. "1st PLACE · SOLO")
+    {{CATEGORIES}}  ->  Category list             (e.g. "CRYPTO · FORENSICS · MISC · PWN · WEB")
+    {{COUNT}}       ->  Number of challenges       (e.g. "29")
+
+  Every {{SLOT}} is marked with a "SLOT:" comment right next to it so you
+  can grep for either "{{" or "SLOT:" to locate them.
+
+  This file ships FILLED WITH EXAMPLE VALUES (real, defensible stats from
+  the Haruulzangi CTF 2026 Qualifier repo) so it previews correctly as-is.
+  ===========================================================================
+-->
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     width="1000" height="180" viewBox="0 0 1000 180" role="img"
+     aria-label="CTF writeup banner">
+
+  <title>hax1ng CTF writeup banner</title>
+
+  <!-- =====================================================================
+       DESIGN SYSTEM TOKENS (kept identical across banner / header / site)
+       bg deepest #05060a · panels #0a0e17 / #0d1420 · grid #0e2a3a
+       cyan #22e5ff · magenta #ff2bd6 · violet #8b5cff · amber #ffbf3f
+       green pip #2bff88 · text #dff7ff · muted #6b8299 · dim #38516b
+       ===================================================================== -->
+  <defs>
+    <!-- Radial vignette background -->
+    <radialGradient id="vignette" cx="50%" cy="42%" r="75%">
+      <stop offset="0%"  stop-color="#0d1420"/>
+      <stop offset="55%" stop-color="#0a0e17"/>
+      <stop offset="100%" stop-color="#05060a"/>
+    </radialGradient>
+
+    <!-- Cyan -> magenta HUD sweep for the wordmark underline / bars -->
+    <linearGradient id="neonSweep" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%"   stop-color="#22e5ff"/>
+      <stop offset="55%"  stop-color="#8b5cff"/>
+      <stop offset="100%" stop-color="#ff2bd6"/>
+    </linearGradient>
+
+    <!-- Amber highlight gradient for 1st-place / placement chip -->
+    <linearGradient id="amberChip" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%"   stop-color="#ffbf3f"/>
+      <stop offset="100%" stop-color="#ff2bd6"/>
+    </linearGradient>
+
+    <!-- Soft neon glow used on borders / text -->
+    <filter id="glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="2.2" result="b"/>
+      <feMerge>
+        <feMergeNode in="b"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+
+    <!-- 1px telemetry grid pattern (faint) -->
+    <pattern id="grid" width="26" height="26" patternUnits="userSpaceOnUse">
+      <path d="M26 0H0V26" fill="none" stroke="#0e2a3a" stroke-width="1" opacity="0.55"/>
+    </pattern>
+
+    <!-- Beveled/clipped panel outline (HUD corners cut on a diagonal) -->
+    <clipPath id="panelClip">
+      <polygon points="16,8 984,8 992,24 992,156 984,172 16,172 8,156 8,24"/>
+    </clipPath>
+
+    <!-- =================================================================
+         ANIMATION — CSS keyframes run when the SVG is embedded as <img>.
+         Kept subtle + looping per the design system.
+         ================================================================= -->
+    <style type="text/css"><![CDATA[
+      /* Horizontal scanline sweep travelling down the panel */
+      @keyframes scan {
+        0%   { transform: translateY(0);    opacity: 0; }
+        8%   { opacity: 0.9; }
+        92%  { opacity: 0.9; }
+        100% { transform: translateY(164px); opacity: 0; }
+      }
+      /* RGB-split glitch on the wordmark: nudge the ghost copies */
+      @keyframes glitchCyan {
+        0%,92%,100% { transform: translate(0,0); opacity: 0.0; }
+        93%  { transform: translate(-2px,-1px); opacity: 0.75; }
+        96%  { transform: translate(2px,1px);  opacity: 0.75; }
+        99%  { transform: translate(-1px,0);   opacity: 0.0; }
+      }
+      @keyframes glitchMag {
+        0%,90%,100% { transform: translate(0,0); opacity: 0.0; }
+        91%  { transform: translate(2px,1px);  opacity: 0.7; }
+        95%  { transform: translate(-2px,-1px);opacity: 0.7; }
+        98%  { transform: translate(1px,0);    opacity: 0.0; }
+      }
+      /* Blinking SYSTEM ONLINE pip */
+      @keyframes pip {
+        0%,100% { opacity: 1; }
+        50%     { opacity: 0.15; }
+      }
+      /* Slow reticle rotation */
+      @keyframes spin {
+        from { transform: rotate(0deg); }
+        to   { transform: rotate(360deg); }
+      }
+      /* Animated data bars breathing width */
+      @keyframes bar {
+        0%,100% { transform: scaleX(0.35); }
+        50%     { transform: scaleX(1);    }
+      }
+      /* Telemetry ticker drift */
+      @keyframes ticker {
+        from { transform: translateX(0); }
+        to   { transform: translateX(-260px); }
+      }
+
+      .scanline  { animation: scan 6s linear infinite; }
+      .gCyan     { animation: glitchCyan 5.5s steps(1) infinite; }
+      .gMag      { animation: glitchMag  5.5s steps(1) infinite; }
+      .pip       { animation: pip 1.6s ease-in-out infinite; }
+      .reticle   { transform-origin: 936px 90px; animation: spin 14s linear infinite; }
+      .bar       { transform-origin: left center; animation: bar 3.2s ease-in-out infinite; }
+      .bar2      { animation-delay: .5s; }
+      .bar3      { animation-delay: 1s; }
+      .ticker    { animation: ticker 12s linear infinite; }
+
+      /* Respect reduced-motion where the renderer supports it */
+      @media (prefers-reduced-motion: reduce) {
+        .scanline,.gCyan,.gMag,.pip,.reticle,.bar,.ticker { animation: none; }
+      }
+    ]]></style>
+  </defs>
+
+  <!-- ===================== BACKGROUND LAYERS ===================== -->
+  <rect width="1000" height="180" fill="#05060a"/>
+  <g clip-path="url(#panelClip)">
+    <rect width="1000" height="180" fill="url(#vignette)"/>
+    <rect width="1000" height="180" fill="url(#grid)"/>
+    <!-- animated scanline sweep -->
+    <rect class="scanline" x="8" y="8" width="984" height="3" fill="#22e5ff" opacity="0.0"/>
+  </g>
+
+  <!-- Beveled glowing panel border -->
+  <polygon points="16,8 984,8 992,24 992,156 984,172 16,172 8,156 8,24"
+           fill="none" stroke="url(#neonSweep)" stroke-width="1.5"
+           filter="url(#glow)" opacity="0.9"/>
+
+  <!-- HUD corner brackets -->
+  <g stroke="#22e5ff" stroke-width="2" fill="none" opacity="0.9">
+    <path d="M24 22 h34 M24 22 v22"/>
+    <path d="M976 22 h-34 M976 22 v22"/>
+    <path d="M24 158 h34 M24 158 v-22"/>
+    <path d="M976 158 h-34 M976 158 v-22"/>
+  </g>
+
+  <!-- ===================== LEFT: TELEMETRY / STATS ===================== -->
+  <!-- Blinking SYSTEM ONLINE pip (green, used sparingly) -->
+  <g font-family="'Courier New',ui-monospace,Consolas,monospace">
+    <circle class="pip" cx="40" cy="44" r="4" fill="#2bff88"/>
+    <text x="52" y="48" font-size="11" letter-spacing="2" fill="#2bff88">SYSTEM ONLINE</text>
+
+    <!-- faint hex/telemetry ticker text (clipped, drifting) -->
+    <g clip-path="url(#panelClip)">
+      <text class="ticker" x="40" y="150" font-size="9" letter-spacing="1.5" fill="#38516b">
+        0x1F · 0xA3 · SIG=OK · LAT 12ms · CRC 0xBEEF · NODE hax1ng · 0x00 0xFF · UPLINK STABLE · 0xDEAD 0xC0DE ·
+      </text>
+    </g>
+  </g>
+
+  <!-- ===================== CENTER: WORDMARK + META ===================== -->
+  <g font-family="'Courier New',ui-monospace,Consolas,monospace">
+
+    <!-- kicker line -->
+    <text x="40" y="74" font-size="12" letter-spacing="4" fill="#6b8299">CTF WRITEUPS // hax1ng</text>
+
+    <!-- EVENT wordmark with RGB-split glitch ghosts -->
+    <!-- SLOT: {{EVENT}} appears 3x below (base + cyan ghost + magenta ghost) -->
+    <text class="gMag"  x="40" y="112" font-size="34" font-weight="bold"
+          letter-spacing="1" fill="#ff2bd6">R3CTF 2026</text><!-- SLOT: {{EVENT}} -->
+    <text class="gCyan" x="40" y="112" font-size="34" font-weight="bold"
+          letter-spacing="1" fill="#22e5ff">R3CTF 2026</text><!-- SLOT: {{EVENT}} -->
+    <text x="40" y="112" font-size="34" font-weight="bold" letter-spacing="1"
+          fill="#dff7ff" filter="url(#glow)">R3CTF 2026</text><!-- SLOT: {{EVENT}} -->
+
+    <!-- neon underline sweep beneath wordmark -->
+    <rect x="40" y="120" width="470" height="2" fill="url(#neonSweep)" filter="url(#glow)"/>
+
+    <!-- CATEGORIES line -->
+    <!-- SLOT: {{CATEGORIES}} -->
+    <text x="40" y="142" font-size="12" letter-spacing="2" fill="#6b8299">CRYPTO · FORENSICS · MISC · PWN · WEB</text>
+  </g>
+
+  <!-- ===================== RIGHT: PLACEMENT + COUNT CHIPS ===================== -->
+  <g font-family="'Courier New',ui-monospace,Consolas,monospace">
+
+    <!-- PLACEMENT chip (amber = 1st-place highlight) -->
+    <polygon points="612,34 828,34 834,44 834,70 828,80 612,80 606,70 606,44"
+             fill="#0d1420" stroke="url(#amberChip)" stroke-width="1.5" filter="url(#glow)"/>
+    <text x="720" y="52" font-size="10" letter-spacing="3" fill="#6b8299" text-anchor="middle">RESULT</text>
+    <!-- SLOT: {{PLACEMENT}} -->
+    <text x="720" y="70" font-size="16" font-weight="bold" letter-spacing="1"
+          fill="#ffbf3f" text-anchor="middle" filter="url(#glow)">3rd PLACE</text>
+
+    <!-- COUNT chip (cyan) -->
+    <polygon points="612,96 828,96 834,106 834,132 828,142 612,142 606,132 606,106"
+             fill="#0a0e17" stroke="#22e5ff" stroke-width="1.2" opacity="0.95"/>
+    <text x="626" y="120" font-size="26" font-weight="bold" fill="#22e5ff"
+          filter="url(#glow)">17</text><!-- SLOT: {COUNT} -->
+    <text x="676" y="114" font-size="11" letter-spacing="2" fill="#dff7ff">CHALLENGES</text>
+    <text x="676" y="130" font-size="9"  letter-spacing="2" fill="#6b8299">SOLVED &amp; DOCUMENTED</text>
+
+    <!-- animated data bars (telemetry flavour) -->
+    <g>
+      <rect class="bar"        x="612" y="150" width="70" height="3" fill="#22e5ff" opacity="0.8"/>
+      <rect class="bar bar2"   x="690" y="150" width="70" height="3" fill="#8b5cff" opacity="0.8"/>
+      <rect class="bar bar3"   x="768" y="150" width="60" height="3" fill="#ff2bd6" opacity="0.8"/>
+    </g>
+  </g>
+
+  <!-- ===================== FAR RIGHT: SCANNING RETICLE ===================== -->
+  <g opacity="0.9">
+    <circle cx="936" cy="90" r="30" fill="none" stroke="#8b5cff" stroke-width="1" opacity="0.5"/>
+    <g class="reticle" fill="none" stroke="#22e5ff" stroke-width="1.4" filter="url(#glow)">
+      <circle cx="936" cy="90" r="22"/>
+      <path d="M936 60 v14 M936 106 v14 M906 90 h14 M952 90 h14"/>
+      <circle cx="936" cy="90" r="3" fill="#ff2bd6" stroke="none"/>
+    </g>
+  </g>
+
+</svg>
